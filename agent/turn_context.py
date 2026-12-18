@@ -340,10 +340,11 @@ def reanchor_current_turn_user_idx(messages: list[Any], user_message: Any) -> in
         # content is unchanged (or carries only a folded todo snapshot after it);
         # merged consecutive-user rows keep it via their recorded tail prefix so a
         # synthetic prefix cannot push the anchor back onto an older human message.
-        # A merged tail never outranks a newer user-originated row: an old merge of
-        # the same text is history, not this turn.
-        if turn_text_matches(msg.get("content"), user_message) or (
-                fallback < 0 and merged_turn_tail_matches(msg, user_message)):
+        # Like a verbatim row, a matching merged tail outranks a newer row whose
+        # text differs: in-turn notes (stop-gate LSP/completion notes) are plain
+        # user rows appended after the opening row. A newer row of the turn that
+        # only gained a folded todo snapshot still matches first.
+        if turn_text_matches(msg.get("content"), user_message) or merged_turn_tail_matches(msg, user_message):
             return i
         live_view = user_originated_turn_view(msg)
         if live_view is None:

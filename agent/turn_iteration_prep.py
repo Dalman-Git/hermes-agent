@@ -36,8 +36,8 @@ def _anchors_current_turn(messages: Any, idx: Any, user_message: Any) -> bool:
     if turn_text_matches(msg.get("content"), user_message):
         return True
     if merged_turn_tail_matches(msg, user_message):
-        # Only while no newer row is the turn's (the re-anchor's rule): an old merge of the same text
-        # behind a newer user-originated row is history.
+        # Only the newest matching row: an old merge of the same text behind this turn's own
+        # (e.g. snapshot-folded) row is history.
         from agent.turn_context import reanchor_current_turn_user_idx
         return reanchor_current_turn_user_idx(messages, user_message) == idx
     view = user_originated_turn_view(msg)

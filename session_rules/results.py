@@ -38,10 +38,8 @@ def reanchor_current_turn_user_idx(messages: list[Any], user_message: Any) -> in
         if msg.get("display_kind") == STEER_DISPLAY_KIND:
             continue
         # Same rule as agent/turn_context.py::reanchor_current_turn_user_idx: verbatim (a folded
-        # todo snapshot after it allowed), else a merged tail unless a newer user-originated row
-        # was already passed.
-        if turn_text_matches(msg.get("content"), user_message) or (
-                fallback < 0 and merged_turn_tail_matches(msg, user_message)):
+        # todo snapshot after it allowed) or a merged tail, ahead of any newer non-matching row.
+        if turn_text_matches(msg.get("content"), user_message) or merged_turn_tail_matches(msg, user_message):
             return i
         live_view = user_originated_turn_view(msg)
         if live_view is None:

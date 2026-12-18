@@ -80,11 +80,13 @@ def test_prepare_iteration_anchors_merged_synthetic_and_user_tail_not_older_huma
         assert prep.current_turn_user_idx == 2
         assert agent._persist_user_message_idx == 2
 
-        # A subsequent iteration in the same turn must keep the anchor without drifting back.
-        prep.messages.append({"role": "assistant", "content": "", "tool_calls": [
-            {"id": "c2", "type": "function", "function": {"name": "t", "arguments": "{}"}}
-        ]})
-        prep.messages.append({"role": "tool", "tool_call_id": "c2", "content": "ok"})
+        # A subsequent iteration in the same turn must keep the anchor without drifting back, even
+        # after a stop gate appended its in-turn note as a plain user row (apply_stop_gates).
+        prep.messages.append({"role": "assistant", "content": "draft"})
+        lsp_note = ("[System note: the language server reported problems in files you edited this turn, after "
+                "those tool results had returned. Fix them if they are real, then give your final answer.]\n\n"
+                "app.py:1: error")
+        prep.messages.append({"role": "user", "content": lsp_note})
         prep2 = prepare_iteration(
             agent,
             messages=prep.messages,
@@ -110,7 +112,8 @@ def test_prepare_iteration_anchors_merged_synthetic_and_user_tail_not_older_huma
         exported = export_current_turn_boundary(agent, {"messages": prep2.messages}, wrapped_user_message)
         assert "current_turn_user_idx" not in exported
         compacted = compact_result({"result": exported}, user_message="how do I connect?")
-        assert [m.get("content") for m in compacted["result"]["messages"]] == ["", "ok", "use ssh"]
+        assert [m.get("content") for m in compacted["result"]["messages"]] == [
+            "draft", lsp_note, "use ssh"]
     finally:
         agent._session_db.close()
 
