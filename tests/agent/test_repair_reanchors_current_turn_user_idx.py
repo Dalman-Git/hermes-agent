@@ -115,3 +115,25 @@ def test_prepare_iteration_anchors_merged_synthetic_and_user_tail_not_older_huma
         assert prep2.messages[2]["content"] == f"{bg_notice}\n\nhow do I connect?"
     finally:
         agent._session_db.close()
+
+
+def test_async_completion_merged_after_a_model_switch_marker_stays_the_turn_anchor():
+    """#140650: repair merges a model-switch marker and the async-delegation completion that
+    opened this turn; both re-anchor helpers must keep the merged row, with or without an
+    older human request before it (main fell back to that request, or to -1 without one)."""
+    from agent.agent_runtime_helpers import repair_message_sequence
+    from agent.turn_context_compaction import _reanchor
+    from session_rules.results import reanchor_current_turn_user_idx as result_reanchor
+
+    completion = "[ASYNC DELEGATION BATCH COMPLETE — deleg_current]\nResult: done."
+    for history in ([{"role": "user", "content": "older human request"}, {"role": "assistant", "content": "waiting"}], []):
+        messages = [*history,
+                    {"role": "user", "content": "[System: The active model for this chat has changed.]",
+                     "display_kind": "model_switch"},
+                    {"role": "user", "content": completion, "display_kind": "async_delegation_complete"}]
+        assert repair_message_sequence(None, messages) == 1
+        merged = len(history)
+        owner = type("Owner", (), {"_persist_user_message_idx": merged + 1})()
+        assert _reanchor(owner, messages, completion) == merged
+        assert owner._persist_user_message_idx == merged
+        assert result_reanchor(messages, completion) == merged
