@@ -281,6 +281,7 @@ FAILED_TURN_DISPLAY_KIND = "failed_turn"
 
 
 TODO_INJECTION_HEADER = "[Your active task list was preserved across context compression]"
+TODO_INJECTION_FOOTER = "[End of preserved task list]"
 
 
 # Named so _is_synthetic_compression_user_turn can recognize a crash-persisted nudge by
@@ -1108,7 +1109,22 @@ def merged_turn_tail_matches(message: Any, user_message: Any) -> bool:
     content = message.get("content")
     if not (isinstance(prefix, str) and isinstance(content, str) and isinstance(user_message, str)):
         return False
-    return content == prefix if not user_message else content == prefix + "\n\n" + user_message
+    if not user_message:
+        return content == prefix
+    return content.startswith(prefix + "\n\n") and turn_text_matches(content[len(prefix) + 2:], user_message)
+
+
+def turn_text_matches(content: Any, user_message: Any) -> bool:
+    """``content`` is ``user_message`` verbatim, or verbatim with the closed todo snapshot compaction folds
+    after it (``TODO_INJECTION_HEADER`` line .. the first ``TODO_INJECTION_FOOTER`` line, ending the text)."""
+    if content == user_message:
+        return True
+    if not (isinstance(content, str) and isinstance(user_message, str) and user_message):
+        return False
+    block = content.removeprefix(user_message + "\n\n")
+    lines = block.split("\n") if block != content else []
+    return (len(lines) > 1 and lines[0] == TODO_INJECTION_HEADER and lines[-1] == TODO_INJECTION_FOOTER
+            and TODO_INJECTION_FOOTER not in lines[1:-1])
 
 
 def mint_uid() -> str:

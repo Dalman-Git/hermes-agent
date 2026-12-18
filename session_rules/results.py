@@ -7,7 +7,9 @@ from __future__ import annotations
 
 from typing import Any
 
-from session_rules.turns import STEER_DISPLAY_KIND, merged_turn_tail_matches, user_originated_turn_view
+from session_rules.turns import (
+    STEER_DISPLAY_KIND, merged_turn_tail_matches, turn_text_matches, user_originated_turn_view,
+)
 
 
 def reanchor_current_turn_user_idx(messages: list[Any], user_message: Any) -> int:
@@ -35,11 +37,11 @@ def reanchor_current_turn_user_idx(messages: list[Any], user_message: Any) -> in
         # none: a result suffix cut at it drops the turn's earlier rows.
         if msg.get("display_kind") == STEER_DISPLAY_KIND:
             continue
-        # Typed synthetic current events keep their persistence anchor when raw
-        # content is unchanged; merged consecutive-user rows keep it via their
-        # recorded tail prefix so a synthetic prefix cannot push the anchor back
-        # onto an older human message.
-        if msg.get("content") == user_message or merged_turn_tail_matches(msg, user_message):
+        # Same rule as agent/turn_context.py::reanchor_current_turn_user_idx: verbatim (a folded
+        # todo snapshot after it allowed), else a merged tail unless a newer user-originated row
+        # was already passed.
+        if turn_text_matches(msg.get("content"), user_message) or (
+                fallback < 0 and merged_turn_tail_matches(msg, user_message)):
             return i
         live_view = user_originated_turn_view(msg)
         if live_view is None:

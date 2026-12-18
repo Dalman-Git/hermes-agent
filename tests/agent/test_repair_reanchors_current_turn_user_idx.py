@@ -62,7 +62,8 @@ def test_prepare_iteration_anchors_merged_synthetic_and_user_tail_not_older_huma
         wrapped_user_message = "[Workspace::v1: /tmp] how do I connect?"
         bg_notice = "[IMPORTANT: Background process proc_abc completed (exit_code=0).\nCommand: echo ok]"
         messages = [
-            {"role": "user", "content": "earlier task"},
+            # The same prompt asked in an earlier turn: identical historical text.
+            {"role": "user", "content": wrapped_user_message},
             {"role": "assistant", "content": "earlier reply"},
             {"role": "user", "content": bg_notice},
             {"role": "user", "content": wrapped_user_message},
@@ -94,25 +95,22 @@ def test_prepare_iteration_anchors_merged_synthetic_and_user_tail_not_older_huma
         assert prep2.current_turn_user_idx == 2
         assert agent._persist_user_message_idx == 2
 
-        # compact_result falls back to session_rules.results.reanchor_current_turn_user_idx:
-        # it must slice after index 2 (not index 0).
-        prep2.messages.append({"role": "assistant", "content": "use ssh"})
-        compacted = compact_result(
-            {"result": {"messages": [dict(m) for m in prep2.messages]}},
-            user_message=wrapped_user_message,
-        )
-        assert compacted["result"]["messages"][0]["role"] == "assistant"
-        assert len(compacted["result"]["messages"]) == 3
+        # Production order: the turn closes (final reply + persist override) BEFORE the result
+        # envelope is exported and compacted. The override rewrites ONLY the absorbed tail on
+        # row 2; historical row 0 keeps its identical text.
+        from agent.turn_finalizer import _close_transcript_tail
 
-        # export_current_turn_boundary keeps its verbatim-only contract (does not falsely
-        # export index 0 even if index 0 had identical text).
+        _close_transcript_tail(agent, prep2.messages, "use ssh", False, False)
+        assert prep2.messages[0]["content"] == wrapped_user_message
+        assert prep2.messages[2]["content"] == f"{bg_notice}\n\nhow do I connect?"
+
+        # Row 0 is now the only verbatim copy of the prompt, but it is history: the export fails
+        # closed instead of naming it, and compact_result (the store's projection, keyed on the
+        # request text) keeps only this turn's rows.
         exported = export_current_turn_boundary(agent, {"messages": prep2.messages}, wrapped_user_message)
         assert "current_turn_user_idx" not in exported
-
-        # Persist override rewrites ONLY the absorbed tail on row 2; historical row 0 is untouched.
-        agent._apply_persist_user_message_override(prep2.messages)
-        assert prep2.messages[0]["content"] == "earlier task"
-        assert prep2.messages[2]["content"] == f"{bg_notice}\n\nhow do I connect?"
+        compacted = compact_result({"result": exported}, user_message="how do I connect?")
+        assert [m.get("content") for m in compacted["result"]["messages"]] == ["", "ok", "use ssh"]
     finally:
         agent._session_db.close()
 
@@ -137,3 +135,32 @@ def test_async_completion_merged_after_a_model_switch_marker_stays_the_turn_anch
         assert _reanchor(owner, messages, completion) == merged
         assert owner._persist_user_message_idx == merged
         assert result_reanchor(messages, completion) == merged
+
+    # Turn-start compaction folds the live todo snapshot AFTER this turn's row (#140650's second
+    # trigger). That row stays the anchor, and an older merge of the same text (a notice + the same
+    # prompt last time) never outranks it.
+    from agent.conversation_compression import _fold_todo_snapshot
+    from agent.turn_iteration_prep import _anchors_current_turn
+    from session_rules import turns
+    from tools import todo_tool
+    from tools.todo_tool import TodoStore
+
+    store = TodoStore()
+    store.write([{"id": "1", "content": "step", "status": "pending"}])
+    notice = "[IMPORTANT: Background process proc_a completed normally (exit code 0).]"
+    prompt = "continue"
+    for current, history, kind in (
+        (prompt, [{"role": "user", "content": notice}, {"role": "user", "content": prompt}], {}),
+        (completion, [{"role": "user", "content": "older human request"}], {"display_kind": "internal_notification"}),
+    ):
+        messages = [*history, {"role": "assistant", "content": "old reply"}, {"role": "user", "content": current, **kind}]
+        repair_message_sequence(None, messages)
+        _fold_todo_snapshot(type("Agent", (), {"_todo_store": store})(), messages)
+        last = len(messages) - 1
+        assert messages[last]["content"].startswith(current + "\n\n" + todo_tool.TODO_INJECTION_HEADER)
+        owner = type("Owner", (), {"_persist_user_message_idx": last})()
+        assert _reanchor(owner, messages, current) == last == owner._persist_user_message_idx
+        assert result_reanchor(messages, current) == last
+        assert _anchors_current_turn(messages, last, current) and not _anchors_current_turn(messages, 0, current)
+    assert (turns.TODO_INJECTION_HEADER, turns.TODO_INJECTION_FOOTER) == (
+        todo_tool.TODO_INJECTION_HEADER, todo_tool.TODO_INJECTION_FOOTER)

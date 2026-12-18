@@ -31,12 +31,15 @@ def _anchors_current_turn(messages: Any, idx: Any, user_message: Any) -> bool:
     msg = messages[idx]
     if not (isinstance(msg, dict) and msg.get("role") == "user"):
         return False
-    if msg.get("content") == user_message:
-        return True
-    from session_rules.turns import merged_turn_tail_matches, user_originated_turn_view
+    from session_rules.turns import merged_turn_tail_matches, turn_text_matches, user_originated_turn_view
 
-    if merged_turn_tail_matches(msg, user_message):
+    if turn_text_matches(msg.get("content"), user_message):
         return True
+    if merged_turn_tail_matches(msg, user_message):
+        # Only while no newer row is the turn's (the re-anchor's rule): an old merge of the same text
+        # behind a newer user-originated row is history.
+        from agent.turn_context import reanchor_current_turn_user_idx
+        return reanchor_current_turn_user_idx(messages, user_message) == idx
     view = user_originated_turn_view(msg)
     return view is not None and view.get("content") == user_message
 
