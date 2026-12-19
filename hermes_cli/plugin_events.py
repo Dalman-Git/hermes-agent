@@ -32,7 +32,11 @@ from __future__ import annotations
 import json
 import logging
 import re
-from typing import Any, Callable, Optional
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Any, Callable, Literal, Optional
+
+if TYPE_CHECKING:
+    from hermes_cli.plugins import PluginManager
 
 logger = logging.getLogger(__name__)
 
@@ -50,6 +54,66 @@ _EVENT_RE = re.compile(r"^[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*$")
 # Set only inside a ``plugins.isolation: host`` process (``hermes_cli/plugin_host_child.py``): sessions
 # live in the gateway process, so a session event crosses the host channel to it.
 _session_event_forwarder: Optional[Callable[[str, str, str, dict], bool]] = None
+
+
+@dataclass(frozen=True, slots=True)
+class RegisteredTool:
+    name: str
+    toolset: str
+    description: str
+
+
+@dataclass(frozen=True, slots=True)
+class RegisteredPlugin:
+    key: str
+    name: str
+    version: str
+    kind: str
+    enabled: bool
+
+
+@dataclass(frozen=True, slots=True)
+class PluginInventory:
+    """A point-in-time listing, not permission to invoke a tool."""
+
+    plugins: tuple[RegisteredPlugin, ...]
+    tools: tuple[RegisteredTool, ...]
+
+
+def _inventory(manager: PluginManager) -> PluginInventory:
+    from tools.registry import registry
+
+    plugins = sorted(manager._plugins.copy().items())
+    tools = registry.get_all_entries(scope=manager.scope_key)
+    return PluginInventory(
+        tuple(RegisteredPlugin(key, p.manifest.name, p.manifest.version, p.manifest.kind, p.enabled) for key, p in plugins),
+        tuple(RegisteredTool(t.name, t.toolset, t.description) for t in sorted(tools, key=lambda t: t.name)),
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class SubagentEvent:
+    phase: Literal["start", "stop"]
+    parent_session_id: str | None
+    parent_turn_id: str
+    child_session_id: str | None
+    child_role: str | None
+    status: str | None = None
+    duration_ms: int | None = None
+
+
+@dataclass(frozen=True, slots=True, eq=False)
+class _Observer:
+    notify: Callable[[SubagentEvent], None]
+
+    def start(self, *, parent_session_id: str | None, child_session_id: str | None,
+              parent_turn_id: str = "", child_role: str | None = None) -> None:
+        self.notify(SubagentEvent("start", parent_session_id, parent_turn_id, child_session_id, child_role))
+
+    def stop(self, *, parent_session_id: str | None, child_session_id: str | None, parent_turn_id: str = "",
+             child_role: str | None = None, child_status: str | None = None, duration_ms: int | None = None) -> None:
+        self.notify(SubagentEvent("stop", parent_session_id, parent_turn_id, child_session_id, child_role,
+                                  child_status, duration_ms))
 
 
 def plugin_event_name(plugin_id: str, event: str, *, kind: str = "event") -> str:
