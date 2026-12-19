@@ -24,6 +24,7 @@ from hermes_cli.plugins_registrars import register_scoped_provider, scoped_provi
 from hermes_cli.plugins_state import PluginState
 
 if TYPE_CHECKING:
+    from hermes_cli.plugin_media import PluginMedia
     from hermes_cli.plugins import PluginManager
 
 _UNSET = object()
@@ -120,10 +121,12 @@ class PluginContext(PluginCapabilityCtxMixin, PluginIdleTaskCtxMixin):
         return ValueError(f"Plugin '{self.manifest.name}' tried to register {what}.")
 
     def _track(
-        self, kind: str, key: str, release: Callable[[], None], *, persistent: bool = False,
+        self, kind: str, key: str, release: Callable[[], None | bool], *, persistent: bool = False,
     ) -> PluginRegistration:
         """Record host-owned cleanup for a registration (``persistent``: see ``_track_registration``)."""
-        return self._manager._track_registration(self.manifest, kind, key, release, persistent=persistent)
+        def dispose() -> None:
+            release()
+        return self._manager._track_registration(self.manifest, kind, key, dispose, persistent=persistent)
 
     def _track_replacement(
         self, kind: str, key: str, *, slot: tuple, current: Any, previous: Any,
@@ -186,6 +189,12 @@ class PluginContext(PluginCapabilityCtxMixin, PluginIdleTaskCtxMixin):
         )
         _facade().logger.info("Plugin '%s' registered %s: %s", self.manifest.name, label, registry_name)
         return handle
+
+    @cached_property
+    def media(self) -> PluginMedia:
+        """Profile-scoped speech, wake settings, generated media and inline vision."""
+        from hermes_cli.plugin_media import PluginMedia
+        return PluginMedia(self._manager.home_path)
 
     @property
     def llm(self) -> Any:
